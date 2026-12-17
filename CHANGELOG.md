@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `FieldType` accepts `slug`, a field whose value is lowercase letters and digits joined by single hyphens.
+- `SchemaField` carries the optional `options`, the values a text field may hold, `source`, the text field a slug is built from, `read_only`, which fixes a value once the entry exists, `fields`, what a json field holds, and `repeatable`, which makes that a list of objects.
+- `Schema` carries the optional `indexes`, each a `SchemaIndex` over two or more fields that may be unique, and `format_version`, the version of the definition format.
+
 ## [0.8.0] - 2026-11-09
 
 ### Added

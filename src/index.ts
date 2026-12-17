@@ -25,6 +25,7 @@ export type { HttpClient } from "./client.js";
 export type {
   Schema,
   SchemaField,
+  SchemaIndex,
   SchemaTransports,
   TransportName,
   TransportMode,
