@@ -428,7 +428,7 @@ describe("createRetryFetch - body cloning on retry", () => {
     const resPromise = retrying("https://api.example.com/data", {
       method: "POST",
       body,
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", "Idempotency-Key": "k1" },
     });
     await vi.advanceTimersByTimeAsync(1500);
 
@@ -453,11 +453,284 @@ describe("createRetryFetch - ReadableStream body", () => {
       retrying("https://api.example.com/data", {
         method: "POST",
         body: stream,
+        headers: { "Idempotency-Key": "k1" },
       }),
     ).rejects.toThrow("Cannot retry a request with a ReadableStream body");
 
     // The fetch mock was called once on attempt=0; attempt=1 fails before fetch
     expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Retry-After
+
+describe("createRetryFetch - Retry-After", () => {
+  beforeEach(() => {
+    setupDeterministicTimers();
+  });
+
+  afterEach(() => {
+    cleanupTimers();
+  });
+
+  function answers(...responses: Response[]) {
+    let i = 0;
+    return vi.fn(async () => responses[i++] ?? jsonResponse({ ok: true }));
+  }
+
+  it("waits the seconds a 429 asks for before retrying", async () => {
+    const fetchFn = answers(
+      new Response("slow down", {
+        status: 429,
+        headers: { "Retry-After": "5" },
+      }),
+    );
+    const retrying = createRetryFetch(fetchFn);
+
+    const resPromise = retrying("https://api.example.com/data");
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect((await resPromise).status).toBe(200);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it("waits until the HTTP date a 503 names", async () => {
+    vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+    const fetchFn = answers(
+      new Response("down", {
+        status: 503,
+        headers: { "Retry-After": "Thu, 01 Jan 2026 00:00:03 GMT" },
+      }),
+    );
+    const retrying = createRetryFetch(fetchFn);
+
+    const resPromise = retrying("https://api.example.com/data");
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect((await resPromise).status).toBe(200);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns the response when Retry-After exceeds maxDelay", async () => {
+    const fetchFn = answers(
+      new Response("later", {
+        status: 429,
+        headers: { "Retry-After": "10" },
+      }),
+    );
+    const retrying = createRetryFetch(fetchFn, { maxDelay: 5_000 });
+
+    const res = await retrying("https://api.example.com/data");
+
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe("10");
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [429, "20"],
+    [503, "16"],
+  ])(
+    "returns a %i whose Retry-After of %s s outlasts the 15 s default timeout",
+    async (status, seconds) => {
+      const fetchFn = answers(
+        new Response("later", {
+          status,
+          headers: { "Retry-After": seconds },
+        }),
+      );
+      const retrying = createRetryFetch(fetchFn);
+
+      const res = await retrying("https://api.example.com/data", {
+        signal: AbortSignal.timeout(15_000),
+      });
+
+      expect(res.status).toBe(status);
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("counts the time already spent against the 15 s default timeout", async () => {
+    const fetchFn = answers(
+      new Response("down", { status: 503, headers: { "Retry-After": "8" } }),
+      new Response("down", { status: 503, headers: { "Retry-After": "8" } }),
+    );
+    const retrying = createRetryFetch(fetchFn);
+
+    const resPromise = retrying("https://api.example.com/data");
+    await vi.advanceTimersByTimeAsync(8_000);
+    const res = await resPromise;
+
+    expect(res.status).toBe(503);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not retry past the caller's deadline", async () => {
+    const fetchFn = answers(
+      new Response("slow down", {
+        status: 429,
+        headers: { "Retry-After": "10" },
+      }),
+    );
+    const retrying = createRetryFetch(fetchFn);
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(new Error("deadline")), 5_000);
+
+    const resPromise = retrying("https://api.example.com/data", {
+      signal: ac.signal,
+    });
+    const settled = expect(resPromise).rejects.toThrow("deadline");
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    await settled;
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+});
+
+// abort listeners
+
+describe("createRetryFetch - abort listeners", () => {
+  beforeEach(() => {
+    setupDeterministicTimers();
+  });
+
+  afterEach(() => {
+    cleanupTimers();
+  });
+
+  it("leaves no listener on the caller's signal after its retries", async () => {
+    const ac = new AbortController();
+    let listeners = 0;
+    const add = ac.signal.addEventListener.bind(ac.signal);
+    const remove = ac.signal.removeEventListener.bind(ac.signal);
+    ac.signal.addEventListener = ((...args: Parameters<typeof add>) => {
+      listeners++;
+      add(...args);
+    }) as typeof add;
+    ac.signal.removeEventListener = ((...args: Parameters<typeof remove>) => {
+      listeners--;
+      remove(...args);
+    }) as typeof remove;
+    const fetchFn = sequentialFetch(503, 503, 503);
+    const retrying = createRetryFetch(fetchFn);
+
+    const resPromise = retrying("https://api.example.com/data", {
+      signal: ac.signal,
+    });
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect((await resPromise).status).toBe(200);
+    expect(fetchFn).toHaveBeenCalledTimes(4);
+    expect(listeners).toBe(0);
+  });
+});
+
+// methods
+
+describe("createRetryFetch - methods", () => {
+  beforeEach(() => {
+    setupDeterministicTimers();
+  });
+
+  afterEach(() => {
+    cleanupTimers();
+  });
+
+  it.each(["GET", "HEAD", "OPTIONS", "PUT", "DELETE"])(
+    "retries an idempotent %s",
+    async (method) => {
+      const fetchFn = sequentialFetch(503);
+      const retrying = createRetryFetch(fetchFn);
+
+      const resPromise = retrying("https://api.example.com/data", { method });
+      await vi.advanceTimersByTimeAsync(1_000);
+
+      expect((await resPromise).status).toBe(200);
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each(["POST", "PATCH", "post"])(
+    "sends a %s without an Idempotency-Key once after a 5xx",
+    async (method) => {
+      const fetchFn = sequentialFetch(503);
+      const retrying = createRetryFetch(fetchFn);
+
+      const res = await retrying("https://api.example.com/data", {
+        method,
+        body: "{}",
+      });
+
+      expect(res.status).toBe(503);
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(["POST", "PATCH"])(
+    "retries a %s without an Idempotency-Key after a 429",
+    async (method) => {
+      const fetchFn = sequentialFetch(429);
+      const retrying = createRetryFetch(fetchFn);
+
+      const resPromise = retrying("https://api.example.com/data", {
+        method,
+        body: "{}",
+      });
+      await vi.advanceTimersByTimeAsync(1_000);
+
+      expect((await resPromise).status).toBe(200);
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("does not resend a POST without a key after a network error", async () => {
+    const fetchFn = sequentialFetch(-1);
+    const retrying = createRetryFetch(fetchFn);
+
+    await expect(
+      retrying("https://api.example.com/data", { method: "POST", body: "{}" }),
+    ).rejects.toThrow("Simulated network error");
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries a POST that carries an Idempotency-Key", async () => {
+    const fetchFn = sequentialFetch(503, -1);
+    const retrying = createRetryFetch(fetchFn);
+
+    const resPromise = retrying("https://api.example.com/data", {
+      method: "POST",
+      body: "{}",
+      headers: new Headers({ "idempotency-key": "order-42" }),
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect((await resPromise).status).toBe(200);
+    expect(fetchFn).toHaveBeenCalledTimes(3);
+  });
+
+  it("reads the method and key of a Request input", async () => {
+    const fetchFn = sequentialFetch(503, 503);
+    const retrying = createRetryFetch(fetchFn);
+
+    const once = await retrying(
+      new Request("https://api.example.com/data", { method: "POST" }),
+    );
+    expect(once.status).toBe(503);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+
+    const resPromise = retrying(
+      new Request("https://api.example.com/data", {
+        method: "PATCH",
+        headers: { "Idempotency-Key": "k" },
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect((await resPromise).status).toBe(200);
+    expect(fetchFn).toHaveBeenCalledTimes(3);
   });
 });
 
