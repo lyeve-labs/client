@@ -26,10 +26,10 @@ Zero dependencies. Native `fetch`. One client, every transport.
 
 - **Typed HTTP client:** `get`, `post`, `put`, `patch`, `delete`. All generic, all typed end-to-end.
 - **ApiError:** thrown on every non-OK response. `status` and `message` always available.
-- **Automatic JSON:** `Content-Type: application/json` added by default. 15s timeout via `AbortSignal`.
+- **Automatic JSON:** `Content-Type: application/json` added by default. 15s timeout via `AbortSignal`. A `signal` the caller passes replaces it, so a caller who still wants a deadline passes `AbortSignal.any([signal, AbortSignal.timeout(ms)])`.
 - **PaginationIterator:** async iterator over cursor-paginated endpoints. It fetches page after page and yields one record at a time.
 - **QueryBuilder:** fluent `query(schema).whereEq().limit()` builder for content queries. Filters match exactly, and the engine returns the newest entries first.
-- **createRetryFetch:** automatic retry with configurable exponential backoff.
+- **createRetryFetch:** automatic retry with configurable exponential backoff. It waits at least as long as a 429 or 503 asks in `Retry-After`, and returns the response when that wait is longer than `maxDelay` or would outlast the 15s timeout. It retries a 429 for every method. After a 5xx or a network error it retries a POST or PATCH only when it carries an `Idempotency-Key` header.
 - **RequestDeduplicator:** coalesce in-flight duplicate requests into a single network call.
 - **Shared types:** `Schema`, `Content`, `User`, `APIKey`, `Webhook`, and 20+ more.
 
@@ -93,6 +93,14 @@ const resilient = createRetryFetch(fetch, {
   baseDelay: 200,
 });
 const retryClient = createClient(resilient);
+// After a 5xx a POST is retried only with a key, so it cannot create twice.
+await retryClient.post(
+  "/api/v1/content/articles",
+  { title: "Hello" },
+  {
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+  },
+);
 
 // Dedup
 const dedup = new RequestDeduplicator();
