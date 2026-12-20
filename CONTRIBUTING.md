@@ -21,10 +21,14 @@ package still supports Node 24 or newer, installed with any package manager.
 
 ```
 src/
-  client.ts          # HttpClient factory
-  config.ts          # configuration types
-  http.ts            # fetch wrapper
+  index.ts           # the public API, the only entry point
+  client.ts          # createClient and ApiError
   types.ts           # shared types
+  pagination.ts      # PaginationIterator
+  query-builder.ts   # query() and QueryBuilder
+  retry.ts           # createRetryFetch
+  dedupe.ts          # RequestDeduplicator
+scripts/             # the version and dist checks pnpm build runs
 tests/               # vitest test suite
 ```
 
@@ -50,7 +54,8 @@ CI runs the same set on every PR.
 
 ## Branches
 
-Two permanent branches, both merge-only:
+Two permanent branches. Both take merge commits only, never a squash or a
+rebase merge:
 
 - **`dev`** is integration and always deployable to staging. Every change starts
   here: branch off `dev`, open a PR back into `dev`.
@@ -59,7 +64,7 @@ Two permanent branches, both merge-only:
 Branch names are `<type>/<slug>`, where type is one of `feat` `fix` `hotfix`
 `chore` `docs` `refactor` `perf` `test` `ci`. Rebase onto `dev` rather than
 merging `dev` into your branch. Only a hotfix branches off `main`, and it must
-be merged back into `dev` afterwards.
+be merged back into `dev` afterward.
 
 One logical change per branch.
 
@@ -72,14 +77,18 @@ We use Conventional Commits:
 - `chore: bump dependencies`
 - `docs: update README example`
 
-One logical change per commit. Squash before merging if a PR has noise.
+One logical change per commit. Tidy a noisy branch before review, because the
+merge keeps every commit.
 
 ## Releases
 
-Releases are cut from `main` after the changelog section is moved out of
-`[Unreleased]` and the version is bumped in `package.json`. Tag the commit
-`v<version>` and push. CI handles the npm publish.
+A release reaches `main` from `dev` through a pull request. Its merge commit
+moves the changelog section out of `[Unreleased]`, bumps the version in
+`package.json` and carries an annotated `v<version>` tag. A maintainer then
+publishes that tag to npm. CI does not publish.
 
 ## Questions
 
-Open an issue with the `question` label, or reach out in the LyEve Discord.
+Open an issue with the bug report or feature request form on the Issues page.
+Send a security issue to security@lyeve.com, as [`SECURITY.md`](SECURITY.md)
+describes, never to a public issue.
