@@ -20,8 +20,26 @@ export interface Schema {
    * served over all of them.
    */
   transports?: SchemaTransports;
+  /**
+   * Indexes over two or more fields, each built as a field's own index is.
+   * One marked unique refuses a second entry holding the same values in all
+   * of its fields.
+   */
+  indexes?: SchemaIndex[];
+  /**
+   * The version of the definition format. A read answers 1, and a save takes
+   * it absent or 1.
+   */
+  format_version?: number;
   /** Canvas position : stored client-side in localStorage. */
   _pos?: { x: number; y: number };
+}
+
+/** An index a schema declares over two or more of its fields, in the order given. */
+export interface SchemaIndex {
+  fields: string[];
+  /** Refuses a second entry holding the same values in all of the fields. */
+  unique?: boolean;
 }
 
 /** A transport a schema can be served over. */
@@ -85,6 +103,29 @@ export interface SchemaField {
    * value and never fills it. The server refuses it on a system field.
    */
   no_ai?: boolean;
+  /**
+   * The values a text field may hold, so a form can offer them as a choice.
+   * The server refuses a write holding any other value.
+   */
+  options?: string[];
+  /**
+   * The text field a slug field is built from when a create leaves the slug
+   * empty. An update never rebuilds it, so an address built from the slug
+   * keeps working.
+   */
+  source?: string;
+  /**
+   * Fixes the value once the entry exists: a create may set it or take its
+   * default, and the server refuses an update that changes it.
+   */
+  read_only?: boolean;
+  /**
+   * What a json field holds: an object with these fields, or a list of such
+   * objects when `repeatable`. The server checks every write against them.
+   */
+  fields?: SchemaField[];
+  /** Makes a json field with `fields` hold a list of objects rather than one. */
+  repeatable?: boolean;
 }
 
 /**
@@ -95,6 +136,9 @@ export interface SchemaField {
  *
  * A decimal value arrives as a string with exactly `scale` digits after the
  * point, such as "19.90", so no digit is lost on the way.
+ *
+ * A slug value is lowercase letters and digits joined by single hyphens, and
+ * the server refuses any other.
  */
 export type FieldType =
   | "text"
@@ -110,7 +154,8 @@ export type FieldType =
   | "media"
   | "email"
   | "url"
-  | "uid";
+  | "uid"
+  | "slug";
 
 export interface Content {
   id: string;
