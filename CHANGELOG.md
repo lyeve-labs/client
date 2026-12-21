@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `createRetryFetch` no longer retries a POST or PATCH after a 5xx or a network error unless it carries an `Idempotency-Key` header, because a failed write may still have reached the server. A 429 is still retried for every method, since the server refused it before doing the work.
+- **Breaking:** `createRetryFetch` no longer retries a POST or PATCH after a 5xx or a network error unless it carries an `Idempotency-Key` header, because a failed write may still have reached the server. A 429 is still retried for every method, since the server refused it before doing the work.
 - `createRetryFetch` waits at least as long as a 429 or 503 asks in `Retry-After`, in seconds or as an HTTP date. A wait longer than `maxDelay`, or one that would carry the request past the 15 second default timeout, is not waited out, and the response is returned instead.
 
 ### Fixed
